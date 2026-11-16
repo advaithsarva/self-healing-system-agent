@@ -218,9 +218,51 @@ def _():
     assert not policy.check("kill_process", str(os.getpid())).allowed
 
 
+@check("a PID is resolved to a name, so 'kill <pid of sshd>' is refused")
+def _():
+    names = {410: "sshd", 900: "postgres", 777: "dockerd", 1500: "app-worker"}
+    policy = Policy(auto_remediate=True, dry_run=False,
+                    process_names=names.get)
+    for pid in ("410", "777"):
+        decision = policy.check("kill_process", pid, approved=True)
+        assert not decision.allowed, f"PID {pid} is a protected process"
+    # unknown PID: cannot be checked, so it is refused rather than guessed
+    assert not policy.check("kill_process", "31337", approved=True).allowed
+    # no resolver at all: fail closed
+    assert not Policy(dry_run=False).check("kill_process", "1500", approved=True).allowed
+    # a resolver that raises: fail closed
+    def boom(pid):
+        raise OSError("gone")
+    assert not Policy(process_names=boom).check("kill_process", "1500", approved=True).allowed
+    # a normal process is still killable with approval
+    assert policy.check("kill_process", "1500", approved=True).allowed
+
+
+@check("the agent binds its system's process names into the policy")
+def _():
+    system, agent = build()
+    assert agent.policy.process_names is not None
+    assert agent.policy.process_names(410) == "sshd"
+    assert not agent.policy.check("kill_process", "410", approved=True).allowed
+
+
+@check("protected paths are refused at any depth, through .. and for every path action")
+def _():
+    policy = Policy()
+    for target in ("/etc/ssh/sshd_config", "/usr/lib/x", "/var/lib/docker/overlay2",
+                   r"c:\windows\system32\config", "C:/Users/me/Documents",
+                   "/var/tmp/../../etc/passwd", "/tmp/../etc", "relative/path", "  ",
+                   "/home/user/.ssh/id_rsa", "/proc/1/mem"):
+        for action in ("delete_files", "rotate_logs", "clear_cache"):
+            assert not policy.check(action, target, approved=True).allowed, (action, target)
+    for target in ("/var/tmp/build-cache", "/var/cache/app", "/var/log/app"):
+        assert policy.check("delete_files", target, approved=True).allowed, target
+
+
 @check("destructive actions need approval even with --auto-remediate")
 def _():
-    policy = Policy(auto_remediate=True, dry_run=False)
+    policy = Policy(auto_remediate=True, dry_run=False,
+                    process_names=lambda pid: "app-worker")
     for action, capability in CAPABILITIES.items():
         if capability.tier != DESTRUCTIVE:
             continue

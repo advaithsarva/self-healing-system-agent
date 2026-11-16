@@ -127,6 +127,8 @@ class HealingAgent:
     def __init__(self, system, policy=None, clock=time.time, window=60):
         self.system = system
         self.policy = policy or Policy()
+        if self.policy.process_names is None and hasattr(system, "process_name"):
+            self.policy.process_names = system.process_name
         self.clock = clock
         self.monitor = Monitor(system, window=window)
         self.incidents = []

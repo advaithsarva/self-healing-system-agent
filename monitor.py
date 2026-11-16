@@ -199,6 +199,13 @@ class SimulatedSystem:
 
     # -- actions the agent can take --------------------------------------
 
+    def process_name(self, pid):
+        """pid -> name, for the safety gate's protected-process check."""
+        for p in self.processes:
+            if p.pid == int(pid):
+                return p.name
+        return None
+
     def kill_process(self, pid):
         pid = int(pid)
         if pid not in {p.pid for p in self.processes}:
@@ -271,6 +278,12 @@ class RealSystem:
             memory_percent=memory.percent, memory_used_mb=memory.used / 1_048_576,
             disk_percent=disk.percent, disk_free_mb=disk.free / 1_048_576,
             processes=processes)
+
+    def process_name(self, pid):
+        try:
+            return self.psutil.Process(int(pid)).name()
+        except Exception:
+            return None
 
     def kill_process(self, pid):
         self.psutil.Process(int(pid)).terminate()

@@ -39,6 +39,7 @@ fix what the agent just did.
 """
 
 import os
+import posixpath
 import re
 from dataclasses import dataclass, field
 
@@ -135,6 +136,10 @@ class Policy:
     protected_processes: set = field(default_factory=lambda: set(PROTECTED_PROCESSES))
     protected_paths: tuple = PROTECTED_PATHS
     allowed_services: set = field(default_factory=set)   # empty = none allowed
+    # pid -> process name. Without it a numeric target cannot be checked
+    # against the protected-process list, so it is refused (fail closed).
+    # HealingAgent binds it to the system it watches.
+    process_names: object = None
 
     def check(self, action, target=None, approved=False):
         """The single gate. Every action goes through here before execution.
@@ -161,7 +166,7 @@ class Policy:
             if refusal:
                 return Decision(False, refusal, capability.tier, capability=capability)
 
-        if action == "delete_files":
+        if action in ("delete_files", "rotate_logs", "clear_cache"):
             refusal = self._check_path(target)
             if refusal:
                 return Decision(False, refusal, capability.tier, capability=capability)
@@ -206,7 +211,18 @@ class Policy:
                 return "refusing to kill the agent's own process"
             if int(name) <= 1:
                 return f"refusing to kill PID {name}: that is init/systemd"
-            return None
+            # A PID says nothing about what the process is. Resolve it to a
+            # name and run the same protected-name check; if it cannot be
+            # resolved, refuse rather than guess (`kill <pid of sshd>`).
+            resolver = self.process_names
+            try:
+                resolved = resolver(int(name)) if resolver else None
+            except Exception:
+                resolved = None
+            if not resolved:
+                return (f"cannot resolve PID {name} to a process name, so it cannot "
+                        f"be checked against the protected list; refusing")
+            name = str(resolved)
 
         base = re.sub(r"\.(exe|bin)$", "", name.lower())
         if base in {p.lower().replace(".exe", "") for p in self.protected_processes}:
@@ -214,21 +230,41 @@ class Policy:
                     f"harder to recover than whatever it was doing wrong")
         return None
 
+    @staticmethod
+    def _normalise(path):
+        text = str(path).replace("\\", "/").strip()
+        text = posixpath.normpath(text) if text else ""
+        return text.rstrip("/").lower() if text != "/" else "/"
+
     def _check_path(self, target):
-        path = str(target).replace("\\", "/").rstrip("/").lower()
-        if not path:
+        """Refuse a protected directory, anything under it, and any path that
+        reaches one through `..` or a symlink. (The earlier gate refused only
+        direct children, so /etc/ssh/sshd_config and /usr/lib/x passed.)"""
+        raw = str(target)
+        if not raw.strip():
             return "refusing to delete from an empty path"
-        for protected in self.protected_paths:
-            normalised = protected.replace("\\", "/").rstrip("/").lower()
-            if path == normalised:
-                return f"{target!r} is a protected path"
-            if not normalised or normalised == "/":
-                continue
-            if path.startswith(normalised + "/") and path.count("/") <= normalised.count("/") + 1:
-                return (f"{target!r} is directly inside the protected path "
-                        f"{protected!r}; deleting here is not something to guess at")
-        if "*" in path and path.count("/") < 3:
-            return f"refusing a wildcard delete this close to the root: {target!r}"
+        candidates = {self._normalise(raw)}
+        try:
+            if os.path.exists(raw):
+                candidates.add(self._normalise(os.path.realpath(raw)))
+        except (OSError, ValueError):
+            return f"cannot resolve {target!r}; refusing"
+        for path in candidates:
+            if not (path.startswith("/") or re.match(r"^[a-z]:/", path)):
+                return f"{target!r} is a relative path; give an absolute one"
+            if path == "/":
+                return f"{target!r} is the filesystem root"
+            for protected in self.protected_paths:
+                normalised = self._normalise(protected)
+                if normalised == "/":
+                    continue
+                if path == normalised:
+                    return f"{target!r} is a protected path"
+                if path.startswith(normalised + "/"):
+                    return (f"{target!r} is inside the protected path "
+                            f"{protected!r}; deleting here is not something to guess at")
+            if "*" in path and path.count("/") < 3:
+                return f"refusing a wildcard delete this close to the root: {target!r}"
         return None
 
 
