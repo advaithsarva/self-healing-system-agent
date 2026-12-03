@@ -33,7 +33,7 @@ import time
 from dataclasses import asdict, dataclass, field
 
 from monitor import Monitor
-from safety import CAPABILITIES, Decision, Policy
+from safety import Policy
 
 # A leak rises steadily; a spike is high and flat. Megabytes per sample, on the
 # leaking process's own series -- sampling noise is a few MB, a real leak is

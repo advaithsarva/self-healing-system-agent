@@ -9,10 +9,8 @@ The last section, `test_old_diagnosis_fails_these_tests`, re-installs the
 that passes on the broken code it was written for is decorative.
 """
 
-import io
 import os
 import sys
-from contextlib import redirect_stdout
 
 import agent as agent_mod
 import monitor as monitor_mod
