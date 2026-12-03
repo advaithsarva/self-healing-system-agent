@@ -359,9 +359,15 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {"error": f"unknown scenario {scenario!r}",
                              "scenarios": sorted(SCENARIOS)})
             return
-        seed = int(req.get("seed", 42))
-        ticks = max(1, min(200, int(req.get("ticks", 30))))
-        warmup = max(0, min(60, int(req.get("warmup", 14))))
+        # A non-integer field used to raise here, and the handler dropped the
+        # connection with no response. Bad input is a 400.
+        try:
+            seed = int(req.get("seed", 42))
+            ticks = max(1, min(200, int(req.get("ticks", 30))))
+            warmup = max(0, min(60, int(req.get("warmup", 14))))
+        except (TypeError, ValueError, AttributeError):
+            self._json(400, {"error": "seed, ticks and warmup must be integers"})
+            return
         execute = bool(req.get("execute", False))
         auto = bool(req.get("auto_remediate", False))
         services = req.get("allow_service") or DEFAULT_SERVICES
